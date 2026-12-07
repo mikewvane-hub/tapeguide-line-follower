@@ -344,11 +344,14 @@
     return false;
   }
 
-  function getNearDiagonalBend(trackedNear, rois, H) {
-    if (!trackedNear || !trackedNear.segments || trackedNear.segments.length < 10) {
-      return null;
+  function analyzeNearBend(trackedNear, rois, W) {
+    if (!trackedNear || !trackedNear.segments || trackedNear.segments.length < 8) {
+      return { dir: null, botNormX: trackedNear ? trackedNear.normX : 0 };
     }
-    const midY = Math.floor((rois.near.y0 + rois.near.y1) * 0.5);
+    const nearH = rois.near.y1 - rois.near.y0;
+    const topCutoffY = rois.near.y0 + Math.floor(nearH * 0.42);
+    const botCutoffY = rois.near.y1 - Math.floor(nearH * 0.42);
+
     let topSumX = 0;
     let topCount = 0;
     let botSumX = 0;
@@ -356,20 +359,29 @@
 
     for (let i = 0; i < trackedNear.segments.length; i++) {
       const seg = trackedNear.segments[i];
-      if (seg.y < midY) {
+      if (seg.y <= topCutoffY) {
         topSumX += seg.centerX;
         topCount++;
-      } else {
+      } else if (seg.y >= botCutoffY) {
         botSumX += seg.centerX;
         botCount++;
       }
     }
-    if (topCount < 4 || botCount < 4) return null;
-    const deltaX = topSumX / topCount - botSumX / botCount;
-    const minBendPx = Math.max(20, Math.round((rois.near.y1 - rois.near.y0) * 0.19));
-    if (deltaX <= -minBendPx) return 'STOP_TURN_45_LEFT';
-    if (deltaX >= minBendPx) return 'STOP_TURN_45_RIGHT';
-    return null;
+
+    const halfW = W * 0.5;
+    if (topCount < 3 || botCount < 3) {
+      return { dir: null, botNormX: trackedNear.normX };
+    }
+    const topMeanX = topSumX / topCount;
+    const botMeanX = botSumX / botCount;
+    const botNormX = clamp((botMeanX - halfW) / halfW, -1, 1);
+    const deltaX = topMeanX - botMeanX;
+    const minBendPx = Math.max(13, Math.round(nearH * 0.115));
+
+    let dir = null;
+    if (deltaX <= -minBendPx) dir = 'STOP_TURN_45_LEFT';
+    else if (deltaX >= minBendPx) dir = 'STOP_TURN_45_RIGHT';
+    return { dir, botNormX };
   }
 
   function createTrackerState(now = 0) {
@@ -599,7 +611,7 @@
         farBranches.length >= 2 &&
         findSecondVTurnBranch(farBranches, farCentered, farMinWidth, rois.far) !== null;
 
-      const nearStillBent45 = is45Mode && centeredNear && getNearDiagonalBend(centeredNear, rois, H) !== null;
+      const nearStillBent45 = is45Mode && centeredNear && analyzeNearBend(centeredNear, rois, W).dir !== null;
       const isVerticallyAligned =
         centeredNear &&
         farCentered &&
@@ -698,13 +710,13 @@
     const nearHasVTurn = secondNear !== null;
     const wingPeakMax = Math.max(peakLeftWing, peakRightWing);
 
-    // 45° diagonal bend shooting off in FAR (single diagonal strip, not a wide horizontal 90° arm)
+    // 45° / slight diagonal bend shooting off in FAR (single diagonal strip, not a wide horizontal 90° arm)
     const farSharpBend =
       farBranches.length === 1 &&
       !farHasVTurn &&
       farBranches[0].maxWidth <= W * 0.28 &&
-      Math.abs(farBranches[0].normX - trackedNear.normX) >= 0.25 &&
-      (wingPeakMax >= 35 || Math.abs(farBranches[0].normX) >= 0.38);
+      Math.abs(farBranches[0].normX - trackedNear.normX) >= 0.18 &&
+      (wingPeakMax >= 25 || Math.abs(farBranches[0].normX) >= 0.24);
 
     const farCornerApexReached =
       (farBranches.length === 0 && wingPeakMax >= 60) ||
@@ -792,14 +804,16 @@
 
     // Verify shoes have reached the turn:
     // - 90° & >90° hairpin: FAR lost forward line AND tracked incoming stem ended before y=60%
-    // - 45° slight turn: NEAR itself bends >=19% diagonally while FAR is diverged or empty
-    const nearBendDir = getNearDiagonalBend(trackedNear, rois, H);
+    // - 45° / slight turn: NEAR itself bends diagonally while FAR is empty or shifted further in the same direction
+    const nearBend = analyzeNearBend(trackedNear, rois, W);
+    const nearBendDir = nearBend.dir;
     const farDivergedSameWay =
       nearBendDir !== null &&
       (farBranches.length === 0 ||
-        (farBranches.length === 1 &&
-          ((nearBendDir === 'STOP_TURN_45_LEFT' && farBranches[0].normX <= trackedNear.normX - 0.22) ||
-            (nearBendDir === 'STOP_TURN_45_RIGHT' && farBranches[0].normX >= trackedNear.normX + 0.22))));
+        (primaryFar !== null &&
+          Math.abs(primaryFar.normX) >= 0.24 &&
+          ((nearBendDir === 'STOP_TURN_45_LEFT' && primaryFar.normX <= nearBend.botNormX - 0.12) ||
+            (nearBendDir === 'STOP_TURN_45_RIGHT' && primaryFar.normX >= nearBend.botNormX + 0.12))));
 
     const farClearedForward =
       farBranches.length === 0 ||
