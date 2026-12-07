@@ -366,9 +366,9 @@
     }
     if (topCount < 4 || botCount < 4) return null;
     const deltaX = topSumX / topCount - botSumX / botCount;
-    const minBendPx = Math.max(24, Math.round((rois.near.y1 - rois.near.y0) * 0.24));
-    if (deltaX <= -minBendPx) return 'STOP_TURN_LEFT';
-    if (deltaX >= minBendPx) return 'STOP_TURN_RIGHT';
+    const minBendPx = Math.max(20, Math.round((rois.near.y1 - rois.near.y0) * 0.19));
+    if (deltaX <= -minBendPx) return 'STOP_TURN_45_LEFT';
+    if (deltaX >= minBendPx) return 'STOP_TURN_45_RIGHT';
     return null;
   }
 
@@ -388,6 +388,8 @@
       armedTurn: null,
       armedTurnMs: 0,
       straightCancelStreak: 0,
+      last45TurnDir: null,
+      isBack45Turn: false,
     };
   }
 
@@ -536,14 +538,42 @@
         rightWingCount,
         topStripHasTape,
         armedTurn: state.armedTurn,
+        isBack45Turn: state.isBack45Turn,
         thresholds,
         rois,
         mask,
       };
     };
 
-    // 1. Handle active turn mode (STOP_TURN_LEFT / STOP_TURN_RIGHT) — never stops/finishes until user stops
-    if (state.mode === 'STOP_TURN_LEFT' || state.mode === 'STOP_TURN_RIGHT') {
+    const enterTurnMode = (turnMode, nowMs, overrideTracked) => {
+      if (turnMode === 'STOP_TURN_45_LEFT' || turnMode === 'STOP_TURN_45_RIGHT') {
+        const dir = turnMode === 'STOP_TURN_45_LEFT' ? 'LEFT' : 'RIGHT';
+        state.isBack45Turn = state.last45TurnDir !== null && state.last45TurnDir !== dir;
+      } else {
+        state.isBack45Turn = false;
+        state.last45TurnDir = null;
+      }
+      state.mode = turnMode;
+      state.turnEnteredMs = nowMs;
+      state.turnAlignedStreak = 0;
+      state.turnVStreak = 0;
+      state.turnApexStreak = 0;
+      state.turnArrivalStreak = 0;
+      state.armedTurn = null;
+      return buildOutput(overrideTracked);
+    };
+
+    // 1. Handle active turn mode (45° slight turns + 90°/>90° sharp turns) — never stops/finishes
+    const isInTurnMode =
+      state.mode === 'STOP_TURN_LEFT' ||
+      state.mode === 'STOP_TURN_RIGHT' ||
+      state.mode === 'STOP_TURN_45_LEFT' ||
+      state.mode === 'STOP_TURN_45_RIGHT';
+
+    if (isInTurnMode) {
+      const is45Mode =
+        state.mode === 'STOP_TURN_45_LEFT' || state.mode === 'STOP_TURN_45_RIGHT';
+
       // Find a centered branch in NEAR and a single centered branch in FAR (|X| < 0.25)
       let centeredNear = null;
       for (let i = 0; i < nearBranches.length; i++) {
@@ -569,15 +599,22 @@
         farBranches.length >= 2 &&
         findSecondVTurnBranch(farBranches, farCentered, farMinWidth, rois.far) !== null;
 
+      const nearStillBent45 = is45Mode && centeredNear && getNearDiagonalBend(centeredNear, rois, H) !== null;
       const isVerticallyAligned =
         centeredNear &&
         farCentered &&
         !farHasSecondVLeg &&
+        !nearStillBent45 &&
         Math.abs(centeredNear.normX - farCentered.normX) < 0.3;
 
       if (isVerticallyAligned && now - state.turnEnteredMs >= TURN_MIN_HOLD_MS) {
         state.turnAlignedStreak++;
         if (state.turnAlignedStreak >= 3) {
+          if (is45Mode) {
+            const completedDir = state.mode === 'STOP_TURN_45_LEFT' ? 'LEFT' : 'RIGHT';
+            state.last45TurnDir = state.isBack45Turn ? null : completedDir;
+            state.isBack45Turn = false;
+          }
           state.mode = 'FOLLOW';
           state.prevNearX = centeredNear.meanCenterX;
           state.lastNearSeenMs = now;
@@ -598,6 +635,7 @@
         state.mode = 'LOST_LINE';
         state.prevNearX = null;
         state.armedTurn = null;
+        state.isBack45Turn = false;
         return buildOutput(null);
       }
 
@@ -617,14 +655,7 @@
         now - state.armedTurnMs <= 3500 &&
         farBranches.length === 0
       ) {
-        state.mode = state.armedTurn;
-        state.turnEnteredMs = now;
-        state.turnAlignedStreak = 0;
-        state.turnVStreak = 0;
-        state.turnApexStreak = 0;
-        state.turnArrivalStreak = 0;
-        state.armedTurn = null;
-        return buildOutput(null);
+        return enterTurnMode(state.armedTurn, now, null);
       }
 
       // Check LOST_LINE (> 250ms without valid run in NEAR ROI)
@@ -635,11 +666,12 @@
         state.turnVStreak = 0;
         state.turnArrivalStreak = 0;
         state.armedTurn = null;
+        state.isBack45Turn = false;
       }
       return buildOutput(null);
     }
 
-    // 3. ALL-ANGLE TURNS (45°, 90°, >90° Hairpin): Arm when seen ahead, trigger when shoes arrive at turn
+    // 3. ALL-ANGLE TURNS (45° slight/back turns, 90°, >90° Hairpin): Arm when seen ahead, trigger when shoes arrive
     let primaryFar = null;
     let secondFar = null;
     if (farBranches.length > 0) {
@@ -666,19 +698,20 @@
     const nearHasVTurn = secondNear !== null;
     const wingPeakMax = Math.max(peakLeftWing, peakRightWing);
 
-    // Covers 45° diagonal bends shooting off into a wing, 90° corners, and >90° hairpin apexes
+    // 45° diagonal bend shooting off in FAR (single diagonal strip, not a wide horizontal 90° arm)
     const farSharpBend =
       farBranches.length === 1 &&
-      Math.abs(farBranches[0].normX - trackedNear.normX) >= 0.28 &&
-      wingPeakMax >= 60;
+      !farHasVTurn &&
+      farBranches[0].maxWidth <= W * 0.28 &&
+      Math.abs(farBranches[0].normX - trackedNear.normX) >= 0.25 &&
+      (wingPeakMax >= 35 || Math.abs(farBranches[0].normX) >= 0.38);
 
     const farCornerApexReached =
       (farBranches.length === 0 && wingPeakMax >= 60) ||
       (farBranches.length === 1 &&
         !topStripHasTape &&
-        farBranches[0].maxWidth > W * 0.22 &&
-        Math.max(leftWingCount, rightWingCount) >= 60) ||
-      farSharpBend;
+        farBranches[0].maxWidth > W * 0.28 &&
+        Math.max(leftWingCount, rightWingCount) >= 60);
 
     if (farHasVTurn || nearHasVTurn) {
       state.turnVStreak++;
@@ -686,7 +719,7 @@
       state.turnVStreak = 0;
     }
 
-    if (farCornerApexReached) {
+    if (farCornerApexReached || farSharpBend) {
       state.turnApexStreak++;
     } else {
       state.turnApexStreak = 0;
@@ -696,13 +729,8 @@
     if (state.turnVStreak >= 2 || state.turnApexStreak >= 2) {
       let candidateDir = null;
       const wingDiff = peakLeftWing - peakRightWing;
-      if (
-        Math.abs(wingDiff) >= 35 &&
-        wingPeakMax >= 60 &&
-        wingPeakMax >= Math.min(peakLeftWing, peakRightWing) * 1.4
-      ) {
-        candidateDir = wingDiff > 0 ? 'STOP_TURN_LEFT' : 'STOP_TURN_RIGHT';
-      } else if (farHasVTurn && secondFar) {
+
+      if (farHasVTurn && secondFar) {
         candidateDir =
           secondFar.meanCenterX < primaryFar.meanCenterX
             ? 'STOP_TURN_LEFT'
@@ -712,13 +740,29 @@
           secondNear.meanCenterX < trackedNear.meanCenterX
             ? 'STOP_TURN_LEFT'
             : 'STOP_TURN_RIGHT';
+      } else if (farCornerApexReached) {
+        if (
+          Math.abs(wingDiff) >= 35 &&
+          wingPeakMax >= 60 &&
+          wingPeakMax >= Math.min(peakLeftWing, peakRightWing) * 1.4
+        ) {
+          candidateDir = wingDiff > 0 ? 'STOP_TURN_LEFT' : 'STOP_TURN_RIGHT';
+        }
       } else if (farSharpBend && primaryFar) {
         candidateDir =
-          primaryFar.normX < trackedNear.normX ? 'STOP_TURN_LEFT' : 'STOP_TURN_RIGHT';
+          primaryFar.normX < trackedNear.normX
+            ? 'STOP_TURN_45_LEFT'
+            : 'STOP_TURN_45_RIGHT';
       }
 
       if (candidateDir) {
-        state.armedTurn = candidateDir;
+        const is45ArmedSameSide =
+          (state.armedTurn === 'STOP_TURN_45_LEFT' && candidateDir === 'STOP_TURN_LEFT') ||
+          (state.armedTurn === 'STOP_TURN_45_RIGHT' && candidateDir === 'STOP_TURN_RIGHT');
+        const hasHardTurnEvidence = farHasVTurn || nearHasVTurn || (farBranches.length === 1 && farBranches[0].maxWidth > W * 0.28);
+        if (!is45ArmedSameSide || hasHardTurnEvidence) {
+          state.armedTurn = candidateDir;
+        }
         state.armedTurnMs = now;
         state.straightCancelStreak = 0;
       }
@@ -748,26 +792,38 @@
 
     // Verify shoes have reached the turn:
     // - 90° & >90° hairpin: FAR lost forward line AND tracked incoming stem ended before y=60%
-    // - 45° bend: FAR lost forward line (or leg exited far edge into wing) AND NEAR itself has bent >=45° toward the armed wing
+    // - 45° slight turn: NEAR itself bends >=19% diagonally while FAR is diverged or empty
     const nearBendDir = getNearDiagonalBend(trackedNear, rois, H);
+    const farDivergedSameWay =
+      nearBendDir !== null &&
+      (farBranches.length === 0 ||
+        (farBranches.length === 1 &&
+          ((nearBendDir === 'STOP_TURN_45_LEFT' && farBranches[0].normX <= trackedNear.normX - 0.22) ||
+            (nearBendDir === 'STOP_TURN_45_RIGHT' && farBranches[0].normX >= trackedNear.normX + 0.22))));
+
     const farClearedForward =
       farBranches.length === 0 ||
       (farBranches.length === 1 &&
         !topStripHasTape &&
         Math.abs(farBranches[0].normX) >= 0.45 &&
-        wingPeakMax >= 60);
-
-    const bentIntoArmed45 =
-      nearBendDir !== null &&
-      wingPeakMax >= 60 &&
-      (!state.armedTurn || state.armedTurn === nearBendDir);
+        wingPeakMax >= 45);
 
     const shoesAtTurn =
-      farClearedForward && (!trackedUpperHasStem || bentIntoArmed45);
+      (farClearedForward && !trackedUpperHasStem) || farDivergedSameWay;
 
     if (shoesAtTurn) {
-      let triggerDir = state.armedTurn || nearBendDir;
-      if (!triggerDir) {
+      let triggerDir = null;
+      if (farDivergedSameWay && nearBendDir) {
+        const is45Armed =
+          state.armedTurn === 'STOP_TURN_45_LEFT' || state.armedTurn === 'STOP_TURN_45_RIGHT';
+        const isHardTurn = farHasVTurn || nearHasVTurn;
+        triggerDir =
+          !is45Armed && isHardTurn && (state.armedTurn === 'STOP_TURN_LEFT' || state.armedTurn === 'STOP_TURN_RIGHT')
+            ? state.armedTurn
+            : nearBendDir;
+      } else if (state.armedTurn) {
+        triggerDir = state.armedTurn;
+      } else {
         const wingDiff = peakLeftWing - peakRightWing;
         if (
           Math.abs(wingDiff) >= 35 &&
@@ -781,14 +837,7 @@
       if (triggerDir) {
         state.turnArrivalStreak++;
         if (state.turnArrivalStreak >= 2) {
-          state.mode = triggerDir;
-          state.turnEnteredMs = now;
-          state.turnAlignedStreak = 0;
-          state.turnVStreak = 0;
-          state.turnApexStreak = 0;
-          state.turnArrivalStreak = 0;
-          state.armedTurn = null;
-          return buildOutput(trackedNear);
+          return enterTurnMode(triggerDir, now, trackedNear);
         }
       } else {
         state.turnArrivalStreak = 0;
@@ -837,6 +886,8 @@
       this.ctx = null;
       this.enabled = false;
       this.lastMode = null;
+      this.inCenterWindow = true;
+      this.lastAdjustSide = null;
       this.lastBeepMs = 0;
       this.lastChirpMs = 0;
       this.lastSpeechMs = 0;
@@ -875,6 +926,8 @@
       this.unlock();
       this.enabled = true;
       this.lastMode = null;
+      this.inCenterWindow = true;
+      this.lastAdjustSide = null;
       this.lastBeepMs = 0;
       this.lastChirpMs = 0;
       this.lastSpeechMs = 0;
@@ -883,6 +936,8 @@
     stop() {
       this.enabled = false;
       this.lastMode = null;
+      this.inCenterWindow = true;
+      this.lastAdjustSide = null;
       this.stopBuzz();
       this.cancelSpeech();
     }
@@ -999,7 +1054,7 @@
       } catch (_) {}
     }
 
-    update(mode, normX, now) {
+    update(mode, normX, now, isBack45Turn = false) {
       if (!this.enabled || !this.ctx) return;
       if (this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});
@@ -1009,30 +1064,77 @@
       if (enteredNewMode && this.lastMode === 'LOST_LINE') {
         this.stopBuzz();
       }
-      if (enteredNewMode && mode !== 'STOP_TURN_LEFT' && mode !== 'STOP_TURN_RIGHT') {
+      const isTurnSpeechMode =
+        mode === 'STOP_TURN_LEFT' ||
+        mode === 'STOP_TURN_RIGHT' ||
+        mode === 'STOP_TURN_45_LEFT' ||
+        mode === 'STOP_TURN_45_RIGHT';
+      if (enteredNewMode && !isTurnSpeechMode && mode !== 'FOLLOW') {
         this.cancelSpeech();
       }
       this.lastMode = mode;
 
       if (mode === 'FOLLOW') {
         const absX = Math.abs(normX);
-        if (absX < 0.15) {
+        // Calm center window with light hysteresis (exit >= 0.16, re-enter < 0.13)
+        if (this.inCenterWindow) {
+          if (absX >= 0.16) this.inCenterWindow = false;
+        } else if (absX < 0.13) {
+          this.inCenterWindow = true;
+        }
+
+        if (this.inCenterWindow) {
+          if (this.lastAdjustSide !== null) {
+            this.cancelSpeech();
+            this.lastAdjustSide = null;
+          }
           // Centered: steady 660Hz short beep every 350ms in both ears
           if (enteredNewMode || now - this.lastBeepMs >= 350) {
             this.playTone(660, 0.06, 0, 0, 0.22, 'sine');
             this.lastBeepMs = now;
           }
         } else {
-          // Off-center: faster beep (down to 120ms), strictly panned to step-toward ear, pitch scaling up
+          // Outside center window: immediate crisp panned adjustment + faster/higher tones
+          const side = normX > 0 ? 'RIGHT' : 'LEFT';
+          const sideFlipped = this.lastAdjustSide !== side;
+          this.lastAdjustSide = side;
+
           const error = clamp((absX - 0.15) / 0.65, 0, 1);
-          const intervalMs = 350 - error * 230; // 350ms -> 120ms
-          const freq = 660 + error * 480; // 660Hz -> 1140Hz
+          const intervalMs = 240 - error * 120; // 240ms -> 120ms
+          const freq = 760 + error * 420; // 760Hz -> 1180Hz
           const pan = normX > 0 ? 1.0 : -1.0;
           const beepSec = Math.min(0.06, (intervalMs * 0.45) / 1000);
-          if (enteredNewMode || now - this.lastBeepMs >= intervalMs) {
-            this.playTone(freq, beepSec, pan, 0, 0.26, 'sine');
+          if (enteredNewMode || sideFlipped || now - this.lastBeepMs >= intervalMs) {
+            this.playTone(freq, beepSec, pan, 0, 0.27, 'sine');
             this.lastBeepMs = now;
           }
+
+          if (absX >= 0.25 && (sideFlipped || now - this.lastSpeechMs >= 1600)) {
+            this.speakImmediate(normX > 0 ? 'Adjust Right' : 'Adjust Left');
+            this.lastSpeechMs = now;
+          }
+        }
+        return;
+      }
+
+      if (mode === 'STOP_TURN_45_LEFT' || mode === 'STOP_TURN_45_RIGHT') {
+        const isLeft = mode === 'STOP_TURN_45_LEFT';
+        const pan = isLeft ? -1.0 : 1.0;
+        const prompt = isBack45Turn
+          ? isLeft
+            ? '45 degrees back left'
+            : '45 degrees back right'
+          : isLeft
+            ? '45 degrees left'
+            : '45 degrees right';
+
+        if (enteredNewMode || now - this.lastSpeechMs >= TURN_SPEECH_THROTTLE_MS) {
+          this.speakImmediate(prompt);
+          this.lastSpeechMs = now;
+        }
+        if (enteredNewMode || now - this.lastChirpMs >= 380) {
+          this.playDoubleChirp(pan);
+          this.lastChirpMs = now;
         }
         return;
       }
@@ -1324,14 +1426,24 @@
       Math.round((rois.rightWing.y0 + rois.rightWing.y1) * 0.5)
     );
 
-    // Center reference line & |X| < 0.15 / 0.25 guides
+    // Center reference line & |X| < 0.15 center window rails inside NEAR
     const cx = procW * 0.5;
+    const cwHalf = procW * 0.5 * 0.15;
     displayCtx.save();
     displayCtx.setLineDash([4, 4]);
     displayCtx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
     displayCtx.beginPath();
     displayCtx.moveTo(cx, rois.bandY0);
     displayCtx.lineTo(cx, rois.ignoreBottomY);
+    displayCtx.stroke();
+
+    displayCtx.strokeStyle = 'rgba(52, 211, 153, 0.72)';
+    displayCtx.lineWidth = 1.5;
+    displayCtx.beginPath();
+    displayCtx.moveTo(cx - cwHalf, rois.near.y0);
+    displayCtx.lineTo(cx - cwHalf, rois.near.y1);
+    displayCtx.moveTo(cx + cwHalf, rois.near.y0);
+    displayCtx.lineTo(cx + cwHalf, rois.near.y1);
     displayCtx.stroke();
     displayCtx.restore();
 
@@ -1364,14 +1476,18 @@
     displayCtx.restore();
 
     if (result.armedTurn) {
+      const armedText =
+        result.armedTurn === 'STOP_TURN_45_LEFT'
+          ? 'ARMED: 45° LEFT'
+          : result.armedTurn === 'STOP_TURN_45_RIGHT'
+            ? 'ARMED: 45° RIGHT'
+            : result.armedTurn === 'STOP_TURN_LEFT'
+              ? 'ARMED: LEFT AT TOES'
+              : 'ARMED: RIGHT AT TOES';
       displayCtx.fillStyle = 'rgba(180, 83, 9, 0.88)';
-      displayCtx.fillRect(rois.near.x0 + 4, rois.near.y0 - 20, 128, 17);
+      displayCtx.fillRect(rois.near.x0 + 4, rois.near.y0 - 20, 134, 17);
       displayCtx.fillStyle = '#fef3c7';
-      displayCtx.fillText(
-        result.armedTurn === 'STOP_TURN_LEFT' ? 'ARMED: LEFT AT TOES' : 'ARMED: RIGHT AT TOES',
-        rois.near.x0 + 8,
-        rois.near.y0 - 8
-      );
+      displayCtx.fillText(armedText, rois.near.x0 + 8, rois.near.y0 - 8);
     }
 
     if (trackedNear) {
@@ -1402,7 +1518,7 @@
   }
 
   function updateStateBanner(result) {
-    const { mode, normX } = result;
+    const { mode, normX, isBack45Turn } = result;
     const absX = Math.abs(normX);
     let label = mode;
     let icon = '●';
@@ -1414,14 +1530,22 @@
         icon = '▲';
         cls = 'state-follow-center';
       } else if (normX < 0) {
-        label = 'FOLLOW ← LEFT';
+        label = absX >= 0.25 ? 'ADJUST ← LEFT' : 'FOLLOW ← LEFT';
         icon = '◀';
         cls = 'state-follow-steer';
       } else {
-        label = 'FOLLOW RIGHT →';
+        label = absX >= 0.25 ? 'ADJUST RIGHT →' : 'FOLLOW RIGHT →';
         icon = '▶';
         cls = 'state-follow-steer';
       }
+    } else if (mode === 'STOP_TURN_45_LEFT') {
+      label = isBack45Turn ? '45° BACK LEFT' : '45° LEFT';
+      icon = '↖';
+      cls = 'state-turn';
+    } else if (mode === 'STOP_TURN_45_RIGHT') {
+      label = isBack45Turn ? '45° BACK RIGHT' : '45° RIGHT';
+      icon = '↗';
+      cls = 'state-turn';
     } else if (mode === 'STOP_TURN_LEFT') {
       label = 'TURN LEFT';
       icon = '↺';
@@ -1485,7 +1609,7 @@
     }
 
     updateStateBanner(result);
-    audioEngine.update(result.mode, result.normX, now);
+    audioEngine.update(result.mode, result.normX, now, result.isBack45Turn);
 
     fpsCount++;
     if (now - fpsWindowStart >= 500) {
