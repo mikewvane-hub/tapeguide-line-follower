@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0f17">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>TapeGuide — Blindfolded Line Follower</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="app-shell">
+    <!-- Full-screen portrait camera + debug overlay canvas -->
+    <video id="cameraVideo" class="sr-only-video" playsinline muted autoplay></video>
+    <canvas id="displayCanvas" aria-label="Live camera feed with tape tracking debug overlay"></canvas>
+
+    <!-- Top Live State Readout Banner (sits within ignored top 15%) -->
+    <header class="top-hud">
+      <div id="stateBanner" class="state-banner state-idle" role="status" aria-live="polite">
+        <div class="state-main">
+          <span id="stateIcon" class="state-icon" aria-hidden="true">●</span>
+          <span id="stateText" class="state-label">INITIALIZING</span>
+        </div>
+        <div class="state-meta">
+          <span id="steerReadout" class="meta-pill">X: 0.00</span>
+          <span id="audioBadge" class="meta-pill badge-off">AUDIO OFF</span>
+        </div>
+      </div>
+
+      <div class="hud-toolbar">
+        <div class="hud-stats">
+          <span id="fpsReadout" class="stat-chip">0 FPS</span>
+          <span id="threshReadout" class="stat-chip">W≥18 L>92</span>
+        </div>
+        <div class="hud-toggles">
+          <button id="debugToggleBtn" type="button" class="pill-btn active" aria-pressed="true">
+            DEBUG ON
+          </button>
+          <button id="wakeLockBtn" type="button" class="pill-btn" aria-pressed="false">
+            WAKE OFF
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Calibration instruction / confirmation toast -->
+    <div id="calToast" class="cal-toast hidden" role="status" aria-live="polite">
+      <span id="calToastText">Tap the TAPE on screen to sample 15×15 patch</span>
+      <button id="calCancelBtn" type="button" class="toast-cancel-btn">Cancel</button>
+    </div>
+
+    <!-- Camera unavailable / permission error overlay -->
+    <section id="cameraOverlay" class="camera-overlay hidden" role="alert">
+      <div class="overlay-card">
+        <h1 class="overlay-title">Rear Camera Required</h1>
+        <p id="cameraErrorMsg" class="overlay-msg">
+          Allow rear camera access in portrait mode to start line tracking.
+        </p>
+        <div class="overlay-actions">
+          <button id="retryCameraBtn" type="button" class="primary-action-btn">Retry Camera</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Minimal Control Dock (tucked inside ignored bottom 30% shoe zone) -->
+    <section class="bottom-dock" aria-label="Calibration and audio controls">
+      <div class="sliders-row">
+        <div class="slider-group">
+          <div class="slider-header">
+            <label for="sensitivitySlider">Sensitivity</label>
+            <output id="sensitivityVal" for="sensitivitySlider">50</output>
+          </div>
+          <input id="sensitivitySlider" type="range" min="0" max="100" step="1" value="50" aria-valuetext="50">
+        </div>
+
+        <div class="slider-group">
+          <div class="slider-header">
+            <label for="minWidthSlider">Min Tape Width</label>
+            <output id="minWidthVal" for="minWidthSlider">12 px</output>
+          </div>
+          <input id="minWidthSlider" type="range" min="4" max="40" step="1" value="12" aria-valuetext="12 px">
+        </div>
+      </div>
+
+      <div class="cal-row">
+        <button id="calTapeBtn" type="button" class="cal-btn cal-tape-btn">
+          <span id="tapeSwatch" class="swatch-dot" aria-hidden="true"></span>
+          <span class="cal-btn-copy">
+            <span class="cal-btn-title">Calibrate TAPE</span>
+            <span id="tapeStats" class="cal-btn-sub">W:42 L:168</span>
+          </span>
+        </button>
+
+        <button id="calCarpetBtn" type="button" class="cal-btn cal-carpet-btn">
+          <span id="carpetSwatch" class="swatch-dot" aria-hidden="true"></span>
+          <span class="cal-btn-copy">
+            <span class="cal-btn-title">Calibrate CARPET</span>
+            <span id="carpetStats" class="cal-btn-sub">W:-6 L:104</span>
+          </span>
+        </button>
+      </div>
+
+      <button id="audioToggleBtn" type="button" class="audio-cta audio-stopped" aria-pressed="false">
+        START AUDIO
+      </button>
+    </section>
+  </main>
+
+  <script defer src="app.js"></script>
+</body>
+</html>

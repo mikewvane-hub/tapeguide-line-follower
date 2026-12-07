@@ -1,0 +1,573 @@
+:root {
+  --bg-canvas: #05070a;
+  --surface-glass: rgba(11, 16, 26, 0.78);
+  --surface-border: rgba(255, 255, 255, 0.14);
+  --text-primary: #f8fafc;
+  --text-muted: #94a3b8;
+  --accent-cyan: #22d3ee;
+  --accent-green: #10b981;
+  --accent-amber: #f59e0b;
+  --accent-red: #ef4444;
+  --slider-fill: #22d3ee;
+  --slider-track: rgba(255, 255, 255, 0.22);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  inline-size: 100%;
+  block-size: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.app-shell {
+  position: relative;
+  inline-size: 100dvw;
+  block-size: 100dvh;
+  overflow: hidden;
+  background: var(--bg-canvas);
+}
+
+.sr-only-video {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+#displayCanvas {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+/* Top HUD: sits comfortably inside the ignored top 15% */
+.top-hud {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 20;
+  padding: max(6px, env(safe-area-inset-top)) 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.state-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.state-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.state-icon {
+  font-size: clamp(1rem, 0.85rem + 1vw, 1.35rem);
+  line-height: 1;
+}
+
+.state-label {
+  font-size: clamp(1.05rem, 0.9rem + 1.4vw, 1.55rem);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.state-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.meta-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  white-space: nowrap;
+}
+
+.meta-pill.badge-on {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #a7f3d0;
+}
+
+.meta-pill.badge-off {
+  color: #cbd5e1;
+}
+
+/* State banner color variants */
+.state-idle {
+  background: rgba(30, 41, 59, 0.88);
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+.state-follow-center {
+  background: rgba(6, 95, 70, 0.9);
+  border-color: rgba(52, 211, 153, 0.75);
+}
+
+.state-follow-steer {
+  background: rgba(12, 74, 110, 0.9);
+  border-color: rgba(56, 189, 248, 0.8);
+}
+
+.state-turn {
+  background: rgba(180, 83, 9, 0.94);
+  border-color: rgba(251, 191, 36, 0.9);
+}
+
+.state-lost {
+  background: rgba(153, 27, 27, 0.94);
+  border-color: rgba(248, 113, 113, 0.9);
+}
+
+.hud-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hud-stats {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-inline-size: 0;
+}
+
+.stat-chip {
+  font-size: 0.7rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 7px;
+  border-radius: 8px;
+  background: rgba(5, 7, 10, 0.72);
+  border: 1px solid var(--surface-border);
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.hud-toggles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+
+.pill-btn {
+  appearance: none;
+  border: 1px solid var(--surface-border);
+  border-radius: 999px;
+  padding: 5px 10px;
+  min-block-size: 30px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #cbd5e1;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.pill-btn.active {
+  background: rgba(16, 185, 129, 0.25);
+  border-color: rgba(52, 211, 153, 0.75);
+  color: #6ee7b7;
+}
+
+.pill-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.pill-btn:focus-visible,
+.cal-btn:focus-visible,
+.audio-cta:focus-visible,
+.primary-action-btn:focus-visible,
+.toast-cancel-btn:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+/* Calibration toast */
+.cal-toast {
+  position: fixed;
+  inset-block-start: 16.5%;
+  inset-inline: 16px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(34, 211, 238, 0.75);
+  color: #ecfeff;
+  font-size: 0.84rem;
+  font-weight: 600;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+}
+
+.cal-toast.hidden {
+  display: none;
+}
+
+.toast-cancel-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 8px;
+  padding: 5px 10px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #f8fafc;
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* Camera error overlay */
+.camera-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(5, 7, 10, 0.88);
+  backdrop-filter: blur(8px);
+}
+
+.camera-overlay.hidden {
+  display: none;
+}
+
+.overlay-card {
+  inline-size: min(100%, 380px);
+  padding: 22px;
+  border-radius: 18px;
+  background: #0f172a;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  text-align: center;
+}
+
+.overlay-title {
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+}
+
+.overlay-msg {
+  margin: 0 0 18px;
+  color: #cbd5e1;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.primary-action-btn {
+  appearance: none;
+  inline-size: 100%;
+  min-block-size: 48px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent-cyan);
+  color: #06202a;
+  font-size: 1rem;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* Bottom Minimal Control Dock: sits inside ignored bottom 30% */
+.bottom-dock {
+  position: fixed;
+  inset-block-end: 0;
+  inset-inline: 0;
+  z-index: 20;
+  padding: 8px 10px max(10px, env(safe-area-inset-bottom));
+  background: linear-gradient(to top, rgba(5, 7, 10, 0.92) 65%, rgba(5, 7, 10, 0.58) 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-block-size: 29.5dvh;
+}
+
+.sliders-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.slider-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.slider-header output {
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-cyan);
+}
+
+/* Brand-Consistent Native Range Slider (Modern Web Guidance) */
+input[type="range"] {
+  --slider-track-size: 0.42rem;
+  --slider-thumb-size: 1.15rem;
+  --slider-track-radius: 999px;
+  --slider-thumb-radius: 50%;
+  --slider-track-color: var(--slider-track);
+  --slider-fill-color: var(--slider-fill);
+  --slider-thumb-color: #f8fafc;
+  --slider-direction: to right;
+
+  --attr-min: attr(min type(<number>), 0);
+  --attr-max: attr(max type(<number>), 100);
+  --control-value: attr(value type(<number>), 50);
+  --slider-progress: calc(
+    progress(var(--control-value), var(--attr-min), var(--attr-max)) * 100%
+  );
+
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: 100%;
+  block-size: 2.1rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-x;
+}
+
+@supports not (opacity: progress(1, 0, 100)) {
+  input[type="range"] {
+    --slider-progress: calc(
+      (var(--control-value) - var(--attr-min)) /
+      (var(--attr-max) - var(--attr-min)) * 100%
+    );
+  }
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: linear-gradient(
+    var(--slider-direction),
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 2px solid var(--slider-fill-color);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+input[type="range"]::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-track-color);
+}
+
+input[type="range"]::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-fill-color);
+}
+
+input[type="range"]::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 2px solid var(--slider-fill-color);
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+input[type="range"]:focus-visible {
+  outline: 2px solid var(--slider-fill-color);
+  outline-offset: 2px;
+}
+
+/* Calibration Buttons */
+.cal-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.cal-btn {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 44px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(30, 41, 59, 0.85);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 80ms ease, border-color 120ms ease, background-color 120ms ease;
+}
+
+.cal-btn:active {
+  transform: scale(0.98);
+}
+
+.cal-btn.cal-active {
+  border-color: var(--accent-cyan);
+  background: rgba(14, 116, 144, 0.72);
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.35);
+}
+
+.swatch-dot {
+  flex-shrink: 0;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.7);
+  background: #b6a68c;
+}
+
+.cal-carpet-btn .swatch-dot {
+  background: #66686c;
+}
+
+.cal-btn-copy {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.cal-btn-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-btn-sub {
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: #cbd5e1;
+  line-height: 1.15;
+}
+
+/* Primary START / STOP AUDIO CTA */
+.audio-cta {
+  appearance: none;
+  inline-size: 100%;
+  min-block-size: 52px;
+  border: 0;
+  border-radius: 14px;
+  font-size: clamp(1rem, 0.9rem + 0.8vw, 1.2rem);
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  transition: transform 80ms ease, background-color 120ms ease;
+}
+
+.audio-cta:active {
+  transform: scale(0.985);
+}
+
+.audio-cta.audio-stopped {
+  background: linear-gradient(135deg, #10b981, #059669);
+  color: #032219;
+}
+
+.audio-cta.audio-running {
+  background: linear-gradient(135deg, #ef4444, #dc2626);
+  color: #fff5f5;
+}
+
+@media (max-height: 700px) {
+  .bottom-dock {
+    padding-block: 6px max(6px, env(safe-area-inset-bottom));
+    gap: 5px;
+  }
+
+  input[type="range"] {
+    block-size: 1.75rem;
+  }
+
+  .cal-btn {
+    min-block-size: 40px;
+    padding: 4px 8px;
+  }
+
+  .audio-cta {
+    min-block-size: 46px;
+  }
+}
